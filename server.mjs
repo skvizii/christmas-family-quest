@@ -22,6 +22,8 @@ const accessKey=process.env.QUEST_ACCESS_KEY||'';
 const cookieValue=accessKey?crypto.createHmac('sha256',accessKey).update('quest-family-session-v1').digest('hex'):'';
 const equal=(a,b)=>{if(typeof a!=='string'||typeof b!=='string')return false;const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&crypto.timingSafeEqual(x,y)};
 const authorized=req=>!accessKey||equal((req.headers.cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('quest_session='))?.slice(14),cookieValue);
+// Allow brief mobile-network jitter; explicit release still cancels immediately.
+const HOLD_HEARTBEAT_TIMEOUT=4000;
 let holds={},holdStart=null;
 const save=()=>saveFile(stateFile,state);
 const all=(f)=>keys.every(k=>f(state.players[k]));
@@ -34,7 +36,7 @@ function phase(){
 }
 function tick(){
  if(phase()!=='final'){holds={};holdStart=null;return}
- const now=Date.now();if(keys.every(k=>holds[k]&&now-holds[k]<1600)){
+ const now=Date.now();if(keys.every(k=>holds[k]&&now-holds[k]<HOLD_HEARTBEAT_TIMEOUT)){
   holdStart??=now;
   if(now-holdStart>=5000){state.finished=true;save();holdStart=null;holds={};}
  }else holdStart=null;
@@ -49,7 +51,7 @@ const safeTask=(role)=>{
  return {title:t.title,type:t.type,puzzle,pending,clue:pending&&t.type!=='frost'?null:(p.sub&&t.secondClue?t.secondClue:t.clue),question:t.question,options:t.options,instruction:t.instruction,hint:pending?t.gameHint:t.hint||'Подумай, какой предмет описан. Если трудно — попроси Арсена помочь.',sub:p.sub,photo:t.type==='photo'?config.photo:null};
 };
 const view=(role)=>{
- tick();const ph=phase(),r={phase:ph,players:Object.fromEntries(keys.map(k=>[k,{name:config.roles[k].name,step:state.players[k].step,part:state.players[k].part,ready:state.players[k].ready,holding:Boolean(holds[k]&&Date.now()-holds[k]<1600)}])),holdProgress:holdStart?Math.min(1,(Date.now()-holdStart)/5000):0};
+ tick();const ph=phase(),r={phase:ph,players:Object.fromEntries(keys.map(k=>[k,{name:config.roles[k].name,step:state.players[k].step,part:state.players[k].part,ready:state.players[k].ready,holding:Boolean(holds[k]&&Date.now()-holds[k]<HOLD_HEARTBEAT_TIMEOUT)}])),holdProgress:holdStart?Math.min(1,(Date.now()-holdStart)/5000):0};
  if(keys.includes(role)){r.me=role;r.task=safeTask(role);r.step=state.players[role].step;if(ph==='finished'){r.giftClue=config.giftClue;r.message=config.messages[role]}}
  if(['shared','word'].includes(ph))r.riddles=Object.fromEntries(keys.map(k=>[k,config.shared[k].clue]));
  return r;
