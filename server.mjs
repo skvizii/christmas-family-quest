@@ -19,6 +19,11 @@ if(!fs.existsSync(cfgFile))saveFile(cfgFile,config);
 let secret=process.env.ADMIN_KEY|| (fs.existsSync(secretFile)?fs.readFileSync(secretFile,'utf8').trim():crypto.randomBytes(9).toString('hex'));
 if(!process.env.ADMIN_KEY&&!fs.existsSync(secretFile))fs.writeFileSync(secretFile,secret,{mode:0o600});
 const accessKey=process.env.QUEST_ACCESS_KEY||'';
+const normalizeEntry=value=>typeof value==='string'?value.trim().normalize('NFC').toLocaleLowerCase('ru-RU'):'';
+const entryCode=normalizeEntry(process.env.QUEST_ENTRY_CODE);
+const failedEntries=new Map();
+const ENTRY_WINDOW=10*60*1000;
+setInterval(()=>{const now=Date.now();for(const [ip,item] of failedEntries)if(item.until<=now)failedEntries.delete(ip)},60000).unref();
 const cookieValue=accessKey?crypto.createHmac('sha256',accessKey).update('quest-family-session-v1').digest('hex'):'';
 const equal=(a,b)=>{if(typeof a!=='string'||typeof b!=='string')return false;const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&crypto.timingSafeEqual(x,y)};
 const authorized=req=>!accessKey||equal((req.headers.cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('quest_session='))?.slice(14),cookieValue);
@@ -82,7 +87,17 @@ const server=http.createServer(async(req,res)=>{
    if(req.method==='GET')return json(res,200,{authorized:authorized(req)});
    if(req.method==='POST'){
     const b=await body(req);
-    if(accessKey&&!equal(b.key,accessKey))return json(res,401,{error:'Ключ не подошёл'});
+    if(accessKey&&!equal(b.key,accessKey)){
+     const ip=(req.headers['x-forwarded-for']||'').split(',').at(-1).trim()||req.socket.remoteAddress||'unknown';
+     const now=Date.now(),previous=failedEntries.get(ip);
+     const record=previous&&previous.until>now?previous:{count:0,until:now+ENTRY_WINDOW};
+     if(record.count>=10)return json(res,429,{error:'Слишком много попыток. Попробуй через 10 минут или открой личную ссылку.'});
+     if(!entryCode||!equal(normalizeEntry(b.key),entryCode)){
+      record.count++;if(failedEntries.size>=10000&&!failedEntries.has(ip))failedEntries.delete(failedEntries.keys().next().value);
+      failedEntries.set(ip,record);return json(res,401,{error:'Код не подошёл'});
+     }
+     failedEntries.delete(ip);
+    }
     if(accessKey)res.setHeader('Set-Cookie','quest_session='+cookieValue+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=604800'+(process.env.RENDER?'; Secure':''));
     return json(res,200,{authorized:true});
    }
