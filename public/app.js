@@ -58,7 +58,7 @@ function renderTask(t,step){
  else content='<span class="tag">Найди записку</span><p class="clue '+(t.type==='mirror'?'mirror':'')+'">'+esc(t.clue)+'</p>';
  if(t.type==='permutation')content+='<div class="notice">'+esc(t.instruction)+'<br><b>2 → 4 → 1 → 3</b></div>';
  const label=t.type==='split'?(t.sub?'Соедини обе части и введи полный код':'Введи первую половину кода'):'Введи код с записки';
- chrome(head+panel((t.type==='photo'?'':artwork(taskArtwork[t.type]||'letter'))+content+codeForm(label)+hintButton(t.hint)+message));bindCode('/api/code',{step});bindHint();const h=el('#photo-hint');if(h)h.onclick=()=>el('#photo').classList.toggle('full');
+ chrome(head+panel((t.type==='photo'?'':artwork(taskArtwork[t.type]||'letter'))+content+codeForm(step===8?label:'Введи слово с записки',step===8?'Код':'Слово',step===8)+hintButton(t.hint)+message));bindCode('/api/code',{step});bindHint();const h=el('#photo-hint');if(h)h.onclick=()=>el('#photo').classList.toggle('full');
 }
 function renderGame(t,step){
  const g=el('#game');g.style.display='grid';g.style.gap='16px';
