@@ -57,7 +57,7 @@ const safeTask=(role)=>{
 };
 const view=(role)=>{
  tick();const ph=phase(),r={phase:ph,players:Object.fromEntries(keys.map(k=>[k,{name:config.roles[k].name,step:state.players[k].step,part:state.players[k].part,ready:state.players[k].ready,holding:Boolean(holds[k]&&Date.now()-holds[k]<HOLD_HEARTBEAT_TIMEOUT)}])),holdProgress:holdStart?Math.min(1,(Date.now()-holdStart)/5000):0};
- if(keys.includes(role)){r.me=role;r.task=safeTask(role);r.step=state.players[role].step;if(ph==='finished'){r.giftClue=config.giftClue;r.message=config.messages[role]}}
+ if(keys.includes(role)){r.me=role;r.task=safeTask(role);r.step=state.players[role].step;if(ph==='finished'){r.giftClue=config.giftClues?.[role]??config.giftClue;r.message=config.messages[role]}}
  if(['shared','word'].includes(ph))r.riddles=Object.fromEntries(keys.map(k=>[k,config.shared[k].clue]));
  return r;
 };
