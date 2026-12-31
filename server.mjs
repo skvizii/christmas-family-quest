@@ -11,11 +11,14 @@ const dir=process.env.DATA_DIR||path.join(root,'data');
 fs.mkdirSync(dir,{recursive:true});
 const cfgFile=path.join(dir,'config.json'), stateFile=path.join(dir,'state.json'), secretFile=path.join(dir,'admin-key.txt');
 const keys=['mom','dad','grandma'];
-const fresh=()=>({players:Object.fromEntries(keys.map(k=>[k,{step:0,game:false,sub:0,part:false,ready:false}])),victoryAt:null,finished:false});
+const fresh=()=>({players:Object.fromEntries(keys.map(k=>[k,{step:0,game:false,sub:0,part:false,startReady:false,ready:false}])),victoryAt:null,finished:false});
 const read=(f,def)=>{try{return JSON.parse(fs.readFileSync(f,'utf8'))}catch{return structuredClone(def)}};
 const saveFile=(f,val)=>{const tmp=f+'.tmp';fs.writeFileSync(tmp,JSON.stringify(val,null,2),{mode:0o600});fs.renameSync(tmp,f)};
 let config=read(cfgFile,defaults),state=read(stateFile,fresh());
 if(!fs.existsSync(cfgFile))saveFile(cfgFile,config);
+// Preserve an already-running game when upgrading an existing state file.
+const alreadyPlaying=Boolean(state.finished||state.victoryAt!==null||keys.some(k=>{const p=state.players[k];return p.step>0||p.game||p.sub||p.part||p.ready}));
+for(const k of keys)if(typeof state.players[k].startReady!=='boolean')state.players[k].startReady=alreadyPlaying;
 let secret=process.env.ADMIN_KEY|| (fs.existsSync(secretFile)?fs.readFileSync(secretFile,'utf8').trim():crypto.randomBytes(9).toString('hex'));
 if(!process.env.ADMIN_KEY&&!fs.existsSync(secretFile))fs.writeFileSync(secretFile,secret,{mode:0o600});
 const accessKey=process.env.QUEST_ACCESS_KEY||'';
@@ -27,13 +30,13 @@ setInterval(()=>{const now=Date.now();for(const [ip,item] of failedEntries)if(it
 const cookieValue=accessKey?crypto.createHmac('sha256',accessKey).update('quest-family-session-v1').digest('hex'):'';
 const equal=(a,b)=>{if(typeof a!=='string'||typeof b!=='string')return false;const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&crypto.timingSafeEqual(x,y)};
 const authorized=req=>!accessKey||equal((req.headers.cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('quest_session='))?.slice(14),cookieValue);
-// Allow brief mobile-network jitter; explicit release still cancels immediately.
 const HOLD_HEARTBEAT_TIMEOUT=4000;
 let holds={},holdStart=null;
 const save=()=>saveFile(stateFile,state);
 const all=(f)=>keys.every(k=>f(state.players[k]));
 function phase(){
  if(state.finished)return 'finished';
+ if(!all(p=>p.startReady))return 'waiting';
  if(all(p=>p.ready))return 'final';
  if(state.victoryAt!==null)return Date.now()-state.victoryAt<5000?'victory':'ready';
  if(all(p=>p.step===9))return all(p=>p.part)?'word':'shared';
@@ -56,8 +59,8 @@ const safeTask=(role)=>{
  return {title:t.title,type:t.type,puzzle,pending,clue:pending&&t.type!=='frost'?null:(p.sub&&t.secondClue?t.secondClue:t.clue),question:t.question,options:t.options,instruction:t.instruction,hint:pending?t.gameHint:t.hint||'Подумай, какой предмет описан. Если трудно — попроси Арсена помочь.',sub:p.sub,photo:t.type==='photo'?config.photo:null};
 };
 const view=(role)=>{
- tick();const ph=phase(),r={phase:ph,players:Object.fromEntries(keys.map(k=>[k,{name:config.roles[k].name,step:state.players[k].step,part:state.players[k].part,ready:state.players[k].ready,holding:Boolean(holds[k]&&Date.now()-holds[k]<HOLD_HEARTBEAT_TIMEOUT)}])),holdProgress:holdStart?Math.min(1,(Date.now()-holdStart)/5000):0};
- if(keys.includes(role)){r.me=role;r.task=safeTask(role);r.step=state.players[role].step;if(ph==='finished'){r.giftClue=config.giftClues?.[role]??config.giftClue;r.message=config.messages[role]}}
+ tick();const ph=phase(),r={phase:ph,players:Object.fromEntries(keys.map(k=>[k,{name:config.roles[k].name,step:state.players[k].step,part:state.players[k].part,startReady:state.players[k].startReady,ready:state.players[k].ready,holding:Boolean(holds[k]&&Date.now()-holds[k]<HOLD_HEARTBEAT_TIMEOUT)}])),holdProgress:holdStart?Math.min(1,(Date.now()-holdStart)/5000):0};
+ if(keys.includes(role)){r.me=role;r.task=ph==='waiting'?null:safeTask(role);r.step=state.players[role].step;if(ph==='finished'){r.giftClue=config.giftClues?.[role]??config.giftClue;r.message=config.messages[role]}}
  if(['shared','word'].includes(ph))r.riddles=Object.fromEntries(keys.map(k=>[k,config.shared[k].clue]));
  return r;
 };
@@ -112,7 +115,7 @@ const server=http.createServer(async(req,res)=>{
    const b=await body(req);
    if(route==='/api/admin/config'){validate(b.config);config=b.config;saveFile(cfgFile,config)}
    else if(route==='/api/admin/reset'){if(b.confirm!=='СБРОС')return json(res,400,{error:'Требуется подтверждение'});state=fresh();holdStart=null;holds={};save()}
-   else if(route==='/api/admin/advance'){if(!keys.includes(b.role))return json(res,400,{error:'Участник неизвестен'});const p=state.players[b.role];if(p.step<9){p.step++;p.game=false;p.sub=0;save()}}
+   else if(route==='/api/admin/advance'){if(phase()==='waiting')return json(res,400,{error:'Сначала все участники должны быть готовы'});if(!keys.includes(b.role))return json(res,400,{error:'Участник неизвестен'});const p=state.players[b.role];if(p.step<9){p.step++;p.game=false;p.sub=0;save()}}
    else return json(res,404,{error:'Не найдено'});
    return json(res,200,{ok:true,config,state,notes:printedNotes(config),phase:phase()});
   }
@@ -121,7 +124,10 @@ const server=http.createServer(async(req,res)=>{
    if(!keys.includes(role))return json(res,400,{error:'Выберите участника'});
    const p=state.players[role],t=config.roles[role].tasks[p.step],ph=phase();
    const fail=(message)=>json(res,400,{error:message,state:view(role)});
-   if(route==='/api/game'){
+   if(route==='/api/start-ready'){
+    if(ph==='waiting'){p.startReady=true;save()}
+   }else if(ph==='waiting')return fail('Сначала дождитесь готовности всех участников');
+   else if(route==='/api/game'){
     if(!t||b.step!==p.step)return fail('Задание изменилось');
     if(t.answer&&norm(b.answer)!==norm(t.answer))return fail('Не совсем так. Попробуй ещё раз!');
     p.game=true;save();
